@@ -13,9 +13,12 @@ estimates blink rate / PERCLOS / microsleeps, estimates heart rate via rPPG,
 and prints a periodic fatigue verdict to the terminal. If --output is given,
 it also writes an annotated copy of the video with the stats overlaid.
 """
-
+from playsound3 import playsound
 import argparse
 import time
+import threading
+import os
+import winsound
 
 import cv2
 import mediapipe as mp
@@ -36,13 +39,11 @@ def parse_args():
                     help="Don't open a preview window (useful for headless/Pi runs)")
     return p.parse_args()
 
-
 def resolve_source(source_str):
     try:
         return int(source_str)
     except ValueError:
         return source_str
-
 
 def draw_overlay(frame, blink_info, hr_info, verdict):
     h, w = frame.shape[:2]
@@ -102,7 +103,25 @@ def main():
     frame_count = 0
     t_start = time.time()
 
+   # Alert beep tracking
+    alert_active = False
+    beep_interval = 1.0  # Beep every 1 second while in ALERT
+    stop_beeping = False
+    beep_thread = None
+
+    beep_file = "beep_sound.wav"
+
     print(f"[info] source={source} fps~{fps:.1f} size={frame_w}x{frame_h} output={args.output}")
+
+    def beep_loop():
+        """Background thread function to play beeps repeatedly"""
+        while not stop_beeping:
+            try:
+                # Play beep on Windows
+                winsound.Beep(1000, 300)  # 1000Hz for 300ms
+            except:
+                pass
+            time.sleep(beep_interval)
 
     try:
         while True:
@@ -120,13 +139,32 @@ def main():
                 blink_info = blink_detector.update(landmarks, frame_w, frame_h, now=now)
                 hr_info = hr_estimator.update(frame, landmarks, frame_w, frame_h, now=now)
                 verdict = fatigue_analyzer.evaluate(blink_info, hr_info)
+                
+                if verdict["level"] == "ALERT":
+                    if not alert_active:
+                        # Just entered ALERT state - start beeping
+                        alert_active = True
+                        stop_beeping = False
+                        print("🚨 ALERT! Starting audible warning...")
+                        # Start beep thread
+                        beep_thread = threading.Thread(target=beep_loop, daemon=True)
+                        beep_thread.start()
+                else:
+                    if alert_active:
+                        # ALERT has ended - stop beeping
+                        alert_active = False
+                        stop_beeping = True
+                        if beep_thread and beep_thread.is_alive():
+                            beep_thread.join(timeout=0.5)
+                        print("✅ Alert ended - beeping stopped")
 
                 if args.output or not args.no_display:
                     frame = draw_overlay(frame, blink_info, hr_info, verdict)
 
                 if now - last_report_time >= config.REPORT_INTERVAL_SEC:
                     bpm_str = f"{hr_info['bpm']:.0f}bpm" if hr_info["bpm"] else "hr:--"
-                    print(f"[t={now - t_start:6.1f}s] {verdict['level']:7s} | "
+                    alert_status = "🔴 ALERT" if verdict["level"] == "ALERT" else verdict['level']
+                    print(f"[t={now - t_start:6.1f}s] {alert_status:7s} | "
                           f"PERCLOS={blink_info['perclos']:.0%} "
                           f"blinks/min={blink_info['blink_rate_per_min']:.1f} "
                           f"{bpm_str} | {'; '.join(verdict['reasons'])}")
@@ -134,7 +172,6 @@ def main():
             else:
                 cv2.putText(frame, "No face detected", (10, 25),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2, cv2.LINE_AA)
-
             if writer:
                 writer.write(frame)
             if not args.no_display:
@@ -143,6 +180,12 @@ def main():
                     break
 
     finally:
+
+        # Clean up beep thread
+        stop_beeping = True
+        if beep_thread and beep_thread.is_alive():
+            beep_thread.join(timeout=1.0)
+
         cap.release()
         if writer:
             writer.release()

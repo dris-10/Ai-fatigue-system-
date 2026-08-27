@@ -13,7 +13,7 @@ estimates blink rate / PERCLOS / microsleeps, estimates heart rate via rPPG,
 and prints a periodic fatigue verdict to the terminal. If --output is given,
 it also writes an annotated copy of the video with the stats overlaid.
 """
-from playsound3 import playsound  # Add at the top with other imports
+from playsound3 import playsound
 import argparse
 import time
 import threading
@@ -39,13 +39,11 @@ def parse_args():
                     help="Don't open a preview window (useful for headless/Pi runs)")
     return p.parse_args()
 
-
 def resolve_source(source_str):
     try:
         return int(source_str)
     except ValueError:
         return source_str
-
 
 def draw_overlay(frame, blink_info, hr_info, verdict):
     h, w = frame.shape[:2]
@@ -141,8 +139,7 @@ def main():
                 blink_info = blink_detector.update(landmarks, frame_w, frame_h, now=now)
                 hr_info = hr_estimator.update(frame, landmarks, frame_w, frame_h, now=now)
                 verdict = fatigue_analyzer.evaluate(blink_info, hr_info)
-
-                # --- ALERT BEEPING LOGIC ---
+                
                 if verdict["level"] == "ALERT":
                     if not alert_active:
                         # Just entered ALERT state - start beeping
